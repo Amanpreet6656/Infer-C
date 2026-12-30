@@ -60,6 +60,23 @@ All verification checks and benchmarks are executed automatically in GitHub Acti
 - **`tests/test_tolerance.cpp`:** Verifies fused `gemm_bias` and `matmul` against scalar reference math (including non-multiple-of-4 reduction dimensions), `add_bias`, ReLU quiet-NaN preservation, Softmax stability/saturation edge cases, dimension mismatch exceptions, in-place self-aliasing, and binary deserialization error rejection.
 - **`benchmarks/benchmark.cpp`:** Compares the fused `i-k-j` kernel against a baseline `i-j-k` GEMM + separate bias pass across `16x64x32`, `64x128x128`, `128x256x256`, and `256x256x256` matrices with numerical equivalence assertions (`max_diff < 1e-4`).
 
+![Infer-C fused i-k-j GEMM benchmark chart comparing g++ and clang++ on GitHub Actions CI](benchmarks/gemm_benchmark.svg)
+
+| Matrix (M×K×N) | Iters | `g++` Naive | `g++` InferC | `g++` Speedup | `g++` GFLOPS | `clang++` Naive | `clang++` InferC | `clang++` Speedup | `clang++` GFLOPS |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `16×64×32` | 10,000 | 21.04 µs | 2.24 µs | **9.38×** | **29.45** | 11.78 µs | 3.58 µs | **3.29×** | **18.47** |
+| `64×128×128` | 5,000 | 857.71 µs | 57.61 µs | **14.89×** | **36.55** | 773.45 µs | 102.00 µs | **7.58×** | **20.64** |
+| `128×256×256` | 1,000 | 9613.46 µs | 446.22 µs | **21.54×** | **37.67** | 10052.79 µs | 796.76 µs | **12.62×** | **21.10** |
+| `256×256×256` | 500 | 19201.72 µs | 861.95 µs | **22.28×** | **39.00** | 20064.73 µs | 1603.10 µs | **12.52×** | **20.97** |
+
+*Measured in GitHub Actions run `#52782317451` (commit `7e59e68`, Ubuntu runner, `-O3`, portable flags without `-march=native`; `max_diff ≤ 1.14e-05`). `g++` achieves higher throughput here because `INFERC_IVDEP` is enabled for GCC.*
+
+### Design Tradeoffs
+
+- **Hosted CPU vs microcontroller bare-metal:** Uses `std::vector<float>` and C++ exceptions for clarity and safety rather than static arenas with `-fno-exceptions`.
+- **Runtime aliasing guard before `__restrict__`:** Costs a single pointer check per call to guarantee in-place operations (`&out == this`) remain free of undefined behavior.
+- **Portable `i-k-j` + 4-way unroll over SIMD intrinsics:** Avoids hand-written AVX/NEON paths so the same header builds cleanly across compilers while still enabling auto-vectorization.
+
 ## Building and Running
 
 Requires a C++17 compiler (`g++` 9.0+ or `clang++` 10.0+), GNU Make, and Python 3.8+.
